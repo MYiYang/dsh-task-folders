@@ -2479,3 +2479,167 @@ test('「最近」的样式：日期 11px / caption 灰，查看更多挂自己�
   assert.match(css, /\.tsb-recent-date \{[^}]*--dsw-alias-label-caption/, '走 DSH 令牌')
   assert.match(css, /\.tsb-recent-more \{/, '「查看更多」有自己的类（与「展开其余 N 个会话」区分）')
 })
+
+// ================= v0.15：项目块「先铺 8 个 + 一行更多」 =================
+//
+// 官人原话：「项目过多 会拉很长」，随后又否掉了「两个可折桶标题」的初版（「折叠太多了目前已经有3个了」）。
+// 所以这一段守的是三件事：
+//   1. 长度封顶（只铺 PROJECT_LIMIT 个，其余落一行「更多 N 个项目」）；
+//   2. **折叠层数一个不涨**（分隔是小标题、摊开是文字按钮，都不带三角）；
+//   3. 两张豁免牌（当前项目 / 在跑的项目）不许被收进「更多」里。
+
+/**
+ * v0.15 的项目块 fixture：`count` 个工作区，各带一条成员会话。
+ * 越靠后登记的越「新用」（activityAt 更大），于是「按活跃倒序」与「按登记顺序」正好相反——
+ * 用例因此能分辨实现到底有没有排序。
+ * @param {number} count - 工作区个数。
+ * @returns {object} 与 Host `state` 同形的状态。
+ */
+function manyProjectsState(count) {
+  const state = fixtureState()
+  state.workspaces = Array.from({ length: count }, (_, index) => {
+    const number = index + 1
+    return {
+      id: `w-${String(number).padStart(2, '0')}`,
+      title: `项目${number}`,
+      path: `F:\proj\p${number}`,
+      order: index,
+      sessionIds: [`session-p${number}`],
+      live: [],
+    }
+  })
+  state.sessionMeta = Object.fromEntries(
+    state.workspaces.map((workspace, index) => [
+      workspace.sessionIds[0],
+      // 相对「刚才」的固定点：比快照里的 updatedAt 新一档，顺序可预期又不会跑成未来时间
+      { activityAt: Date.now() - 1_000_000 + index * 1_000 },
+    ]),
+  )
+  state.totals = { sessions: count, days: 0, workspaces: count, workspaceSessions: count }
+  return state
+}
+
+/**
+ * 项目行（工作区行）：`.tsb-row` 且缩进 10px。
+ * @param {object} tree - 元素树。
+ * @returns {object[]} 项目行节点。
+ */
+function projectRows(tree) {
+  return collectByType(tree, 'div').filter((node) => {
+    const className = String(node.props.className ?? '').split(' ')
+    if (className[0] !== 'tsb-row') return false
+    // 「最近」那一块的入口行也是 .tsb-row / 10px，但它不是项目行（v0.14 的账本，别混进来）
+    if (className.includes('tsb-recent')) return false
+    return node.props.style?.['--tsb-indent'] === '10px'
+  })
+}
+
+/**
+ * 项目行上的标题（按画出来的顺序）。
+ * @param {object} tree - 元素树。
+ * @returns {string[]} 标题数组。
+ */
+function projectTitles(tree) {
+  return projectRows(tree).map((node) => collectText(node).find((text) => text.startsWith('项目')) ?? '')
+}
+
+/**
+ * 树里所有「按天小标题」档的节点（任务按天 + 项目分段）。
+ * @param {object} tree - 元素树。
+ * @returns {string[]} 逐条的文本。
+ */
+function dayLabelTexts(tree) {
+  return collectByType(tree, 'div')
+    .filter((node) => String(node.props.className ?? '') === 'tsb-day')
+    .map((node) => collectText(node).join(''))
+}
+
+test('v0.15：项目超过 8 个只铺 8 个，其余落成一行「更多 N 个项目」', () => {
+  const tree = render(manyProjectsState(10))
+
+  assert.equal(projectRows(tree).length, 8, '先铺 8 个，不再一路铺到底')
+  const labels = dayLabelTexts(tree)
+  assert.ok(labels.includes('最近用过8'), '第一段挂「最近用过 + 条数」')
+  assert.ok(labels.includes('更早2'), '第二段挂「更早 + 条数」')
+
+  const more = moreSessionsButton(tree)
+  assert.ok(more, '收起来的那两条要有入口')
+  assert.equal(collectText(more).join(''), '更多 2 个项目', '写清还剩几个')
+  assert.equal(more.props['aria-expanded'], false)
+})
+
+test('v0.15：项目按最后活跃倒序，不按登记顺序（常用的自己浮上来）', () => {
+  const tree = render(manyProjectsState(10))
+  assert.deepEqual(
+    projectTitles(tree),
+    ['项目10', '项目9', '项目8', '项目7', '项目6', '项目5', '项目4', '项目3'],
+    '最新用的 w-10 排第一；登记顺序恰好相反',
+  )
+})
+
+test('v0.15：点「更多 N 个项目」摊开全部，按钮换成「收起」', () => {
+  const calls = []
+  const tree = render(manyProjectsState(10), undefined, {}, calls)
+  moreSessionsButton(tree).props.onClick()
+  assert.deepEqual(calls.at(-1), [22, true], '打开的是序号 22 的 olderProjectsOpen')
+
+  const opened = render(manyProjectsState(10), undefined, { 22: true })
+  assert.equal(projectRows(opened).length, 10, '摊开后全铺')
+  const more = moreSessionsButton(opened)
+  assert.equal(collectText(more).join(''), '收起')
+  assert.equal(more.props['aria-expanded'], true)
+})
+
+test('v0.15：分段小标题不带折叠三角——侧栏的折叠仍是「三个组标题 + 每个项目行一个」', () => {
+  const tree = render(manyProjectsState(10))
+  const chevrons = collectByType(tree, 'span').filter((node) =>
+    String(node.props.className ?? '').split(' ').includes('tsb-chev'),
+  )
+  assert.equal(chevrons.length, 3 + 8, '3 个组标题 + 画出来的 8 个项目行；分段一个都没加')
+})
+
+test('v0.15：项目不多（8 个以内）时不画分段小标题，也不画「更多」', () => {
+  const tree = render(manyProjectsState(8))
+  assert.equal(projectRows(tree).length, 8)
+  assert.ok(
+    !dayLabelTexts(tree).some((text) => text.startsWith('最近用过') || text.startsWith('更早')),
+    '没有分段就没有小标题',
+  )
+  assert.equal(moreSessionsButton(tree), undefined, '也没有「更多」')
+})
+
+test('v0.15：排到 8 名之外但在跑的项目照样露脸', () => {
+  SESSION_STATUSES.set('session-p2', { running: true, pendingInteraction: undefined, completionUnread: false })
+  try {
+    const tree = render(manyProjectsState(10))
+    assert.equal(projectRows(tree).length, 9, '8 个 + 那条在跑的')
+    assert.ok(projectTitles(tree).includes('项目2'), '在跑的那个项目要在眼前')
+    assert.equal(collectText(moreSessionsButton(tree)).join(''), '更多 1 个项目', '折起来的条数如实扣掉露脸的那条')
+  } finally {
+    SESSION_STATUSES.delete('session-p2')
+  }
+})
+
+test('v0.15：当前会话所在的项目不会被收进「更多」里（否则自动定位每拍都想展开它）', async () => {
+  // 「当前会话」由快照的 retainedBy.mainView 认定，所以得挑一条真在 SESSION_SUMMARIES 里的会话，
+  // 把它塞进登记最旧的那个项目（w-01）——它本来会被收进「更多」。
+  const state = manyProjectsState(10)
+  state.workspaces[0].sessionIds = ['session-cccc3333']
+  delete state.sessionMeta['session-p1']
+  const currentClient = await bootstrap({
+    current: 'session-cccc3333',
+    moduleUrl: '../client.js?project-limit-current',
+  })
+  currentClient.module.apply(currentClient.ctx)
+  const tree = renderFrom(currentClient, state)
+  assert.ok(projectTitles(tree).includes('项目1'), 'w-01 最后活跃最旧，但它装着当前会话，得留在眼前')
+  assert.equal(projectRows(tree).length, 9)
+  assert.equal(collectText(moreSessionsButton(tree)).join(''), '更多 1 个项目')
+})
+
+test('v0.15：分段的样式——小标题沿用按天那一档，条数走 caption 灰', () => {
+  const css = client.styles[0].textContent
+  assert.match(css, /\.tsb-day-count \{[^}]*margin-left: auto/, '条数贴右边')
+  assert.match(css, /\.tsb-day-count \{[^}]*--dsw-alias-label-caption/, '走 DSH 令牌')
+  assert.match(css, /\.tsb-more-sessions \{[^}]*height: 28px/, '「更多 N 个项目」与会话的overflow 同高')
+})

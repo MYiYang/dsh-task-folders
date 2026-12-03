@@ -141,6 +141,20 @@
  *   4. **只当入口，不当第二个断言**：行上用 `data-recent-session-id`，不登记 `rowNodes`、
  *      不挂 `is-current` / `aria-current`——「你在这里」只属于树上那行（`anchorTarget` 是单值）。
  * 归档项目那一组不画会话行，所以那里的会话不往「最近」里塞：点了只能停在项目上，等于骗人。
+ *
+ * v0.15 治「项目一多，左侧栏被拉成一条长带」（官人：「项目过多 会拉很长」；妾身先给了
+ * 「两个可折桶标题」的初版，官人当场否掉：「折叠太多了目前已经有3个了」）：
+ *   1. **先铺 8 个**（`PROJECT_LIMIT`）：19 个项目 × 34px = 646px，一屏就没了，而项目只增不减
+ *      （本机 111 天登记 20 个 ≈ 5 个/月，按这个速度一年 60 个）。顺序改成
+ *      **按项目最后活跃倒序**（成员 `activityAt` 的最大值），常用的自己浮上来；
+ *   2. **其余落成一行「更多 N 个项目」**（`.tsb-more-sessions`，与「展开其余 N 个会话」同款同缩进），
+ *      点开摊开、再点收起——省高度靠这一行，不靠加折叠；
+ *   3. **一个折叠层都不加**：分隔借「按天小标题」那一档几何（21px / 11px 灰字 / 不可点），
+ *      不带 `.tsb-chev`——侧栏的折叠仍是三个（最近 / 任务 / 工作区），不会变成数折叠；
+ *   4. **两张豁免牌**：当前会话所在的项目、有任务在跑的项目，排到 8 名之外也照样露脸
+ *      （前者藏起来会让自动定位每 8 秒试着展开它，与轮询叠成抖动；后者藏起来等于让人干等）；
+ *   5. **定位链路跟着放行**：项目要是被收进「更多」，`locateSession` 先把它放出来，
+ *      `locateVisible` 也认得这一态——否则点搜索结果只会「展开但不滚」，界面还不报错。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-task-folders',
@@ -379,6 +393,18 @@ window.__ModuleLoader__.load({
      */
     const SESSION_LIMIT = 10
     /**
+     * 「工作区」组里先铺几个项目，其余落成一行「更多 N 个项目」（v0.15）。
+     *
+     * 为什么要有这个数：项目行 34px 一步，19 个项目就是 646px，一屏没了；而项目只增不减
+     * （本机 111 天登记了 20 个 ≈ 5 个/月）。120 个项目时长表会到 6.8 屏。
+     *
+     * 8 这个数落在 GitHub Desktop（Recent 组 3 个）与 Claude Desktop（至多 8 个环境）之间，
+     * 也刚好是「最近真用过的那几个」的量级（本机最近 14 天 7 个 / 19 个）。
+     *
+     * 它只管「先画几个」，**不是排序分桶**：顺序仍按项目最后活跃倒序，超出的收在「更早」那一段。
+     */
+    const PROJECT_LIMIT = 8
+    /**
      * 「最近」默认先列几条，其余折进「查看更多 (N)」。
      *
      * 参考设计里那一块是**入口**不是列表：铺 5 条足够「接着上次」，多出来的照旧在下面的树里。
@@ -470,6 +496,12 @@ window.__ModuleLoader__.load({
       // —— v0.7：一屏铺不完就折起来（与内置侧栏同一套说法与几何）——
       expandSessions: '展开其余 {n} 个会话',
       collapseSessions: '收起',
+      // —— v0.15：项目块「先铺 8 个 + 一行更多」——
+      // 「最近用过 / 更早」是**分段小标题**，不是折叠：它们不带三角、点不动。
+      projectRecent: '最近用过',
+      projectOlder: '更早',
+      moreProjects: '更多 {n} 个项目',
+      collapseProjects: '收起',
       // —— v0.8：设置 → 技能（列出官方 / 我的 / 项目 / 运行时，并管理用户自己的那份）——
       skillsNav: '技能',
       skillsTitle: '技能',
@@ -624,6 +656,10 @@ window.__ModuleLoader__.load({
       noArchivedProject: 'No archived projects',
       expandSessions: 'Show {n} more sessions',
       collapseSessions: 'Show less',
+      projectRecent: 'Recently used',
+      projectOlder: 'Earlier',
+      moreProjects: 'Show {n} more projects',
+      collapseProjects: 'Show less',
       skillsNav: 'Skills',
       skillsTitle: 'Skills',
       skillsIntro:
@@ -1003,6 +1039,15 @@ window.__ModuleLoader__.load({
    line-height: 15px;
    color: var(--dsw-alias-label-tertiary);
    user-select: none;
+ }
+ /* v0.15：项目分段（最近用过 / 更早）的小标题就是上面这一档「按天小标题」的几何，
+    右边挂这一段有几条。它**不是折叠**：没有三角、点不动，摊开交给下面那行「更多 N 个项目」——
+    侧栏的折叠层数因此一个都没涨（仍是最近 / 任务 / 工作区三个）。 */
+ .tsb-day-count {
+   margin-left: auto;
+   font-size: 11px;
+   line-height: 15px;
+   color: var(--dsw-alias-label-caption);
  }
  /* 「展开其余 N 个会话 / 收起」：几何照抄内置侧栏的 sessionOverflowButton
     （28px 高、左内边距对齐会话行标题、12px 字、tertiary→secondary 的 hover）。 */
@@ -2277,6 +2322,14 @@ window.__ModuleLoader__.load({
         // 「查看更多 (N)」一页页铺开：这里存的是**当前铺几条**（不是布尔）——
         // 参考图里那一栏能有一百多条，一次全摊开会把下面那棵树顶得没影。
         const [recentShown, setRecentShown] = React.useState(RECENT_LIMIT)
+        /**
+         * 「更早」那一段摊开了没有（v0.15）。
+         *
+         * 注意它**不是折叠层**：这一段没有三角、没有组标题，收起态就是一行「更多 N 个项目」，
+         * 摊开态是那几行项目 + 一行「收起」。侧栏的折叠仍然只有三个（最近 / 任务 / 工作区）。
+         * 新状态一律追加在尾部（序号 22）：`test/client.test.js` 按 useState 序号取初值。
+         */
+        const [olderProjectsOpen, setOlderProjectsOpen] = React.useState(false)
 
         const searchInput = React.useRef(null)
         /** 常驻头（标题行 + 搜索框）：点到它外面才算「离开搜索」，见下面的 mousedown 监听。 */
@@ -2884,6 +2937,55 @@ window.__ModuleLoader__.load({
           ]),
         )
         const workspacesActive = mergeActive([...workspaceActive.values()])
+        // ---- v0.15：项目块先铺 8 个，其余落成一行「更多 N 个项目」----
+        // 排序口径：项目最后活跃 = 成员里最大的 `activityAt`（Host 的 `sessionMeta` 已经给了，不必再问 Host）；
+        // 没有成员的（空项目）落 0，按 id 兜底保证同刻顺序稳定。
+        // **按活跃排、不按登记顺序**：19 个项目里 8 月登记的 dsh / menm 会永远压在最上面，
+        // 常用的那几个反而要滚到底才看得见——「最近用过的浮上来」才是这一块该有的样子。
+        const projectActivity = new Map(
+          plainWorkspaces.map((workspace) => [
+            String(workspace.id),
+            workspaceMembers(workspace).reduce((latest, id) => Math.max(latest, infoOf(id)?.activityAt ?? 0), 0),
+          ]),
+        )
+        const sortedProjects = [...plainWorkspaces].sort((left, right) => {
+          const delta =
+            (projectActivity.get(String(right.id)) ?? 0) - (projectActivity.get(String(left.id)) ?? 0)
+          return delta !== 0 ? delta : String(left.id) < String(right.id) ? -1 : 1
+        })
+        // 两张豁免牌（与 `visibleSessions` 的 ATTENTION_STATES 保底同一个道理）：
+        //   1. 主视图正开着的那条会话所在的项目——它要是被收进「更多」，
+        //      自动定位 effect 每一拍都会试着展开它，与 8 秒轮询叠成抖动；
+        //   2. 有任务在跑 / 等回话的项目——藏起来等于让人干等。
+        const pinnedProjectIds = new Set()
+        if (currentId !== undefined) {
+          for (const workspace of plainWorkspaces) {
+            const members = Array.isArray(workspace.sessionIds) ? workspace.sessionIds : []
+            if (members.some((id) => String(id) === currentId)) {
+              pinnedProjectIds.add(String(workspace.id))
+              break
+            }
+          }
+        }
+        for (const [workspaceId, summary] of workspaceActive) {
+          if ((summary?.count ?? 0) > 0) pinnedProjectIds.add(String(workspaceId))
+        }
+        /**
+         * 先铺 `limit` 个项目，其余收进「更多 N 个项目」。
+         * @param {object[]} list - 已按活跃倒序排好的工作区。
+         * @param {number} limit - 先铺几个。
+         * @returns {{rows: object[], hidden: number}} 要画的行与被收起来的条数。
+         */
+        const visibleProjects = (list, limit) => {
+          if (!Number.isFinite(limit) || limit >= list.length) return { rows: list, hidden: 0 }
+          const rows = list.filter(
+            (workspace, index) => index < limit || pinnedProjectIds.has(String(workspace.id)),
+          )
+          return { rows, hidden: list.length - rows.length }
+        }
+        const projectBuckets = visibleProjects(sortedProjects, PROJECT_LIMIT)
+        const shownProjectIds = new Set(projectBuckets.rows.map((workspace) => String(workspace.id)))
+        const olderProjects = sortedProjects.filter((workspace) => !shownProjectIds.has(String(workspace.id)))
         // 归档项目里的会话同样可能还在跑：分组标题与行上也要能看见。
         const archivedWorkspaceActive = new Map(
           archivedWorkspaces.map((workspace) => [
@@ -3035,6 +3137,8 @@ window.__ModuleLoader__.load({
           if (target.archived) return archivedProjectsOpen
           const key = `ws:${target.workspaceId}`
           if (!workspacesOpen || !expanded.has(key)) return false
+          // v0.15：项目行要是被收进「更多 N 个项目」里，它的会话行同样没画出来。
+          if (!shownProjectIds.has(String(target.workspaceId))) return false
           const workspace = allWorkspaces.find((candidate) => String(candidate?.id) === target.workspaceId)
           const members = workspaceMembers(workspace)
           const index = members.findIndex((member) => String(member) === want)
@@ -3100,6 +3204,9 @@ window.__ModuleLoader__.load({
                 locateKey = key
               } else {
                 if (!workspacesOpen) setWorkspacesOpen(true)
+                // v0.15：项目被收进「更多 N 个项目」里时先把它放出来——否则把它展开也是白展，
+                // 那一行根本不在 DOM 上（`locateVisible` 会先判「看不见」，最后只闪一句提示）。
+                if (!shownProjectIds.has(String(target.workspaceId))) setOlderProjectsOpen(true)
                 if (!expanded.has(key)) {
                   setExpanded((current) => {
                     const next = new Set(current)
@@ -3132,6 +3239,8 @@ window.__ModuleLoader__.load({
             dayGroups,
             expanded,
             flash,
+            olderProjectsOpen,
+            shownProjectIds,
             visibleGroups,
             archivedGroups,
             t,
@@ -4096,6 +4205,72 @@ window.__ModuleLoader__.load({
           return nodes
         }
 
+        /**
+         * 「工作区」组里的项目块（v0.15）：先铺 `PROJECT_LIMIT` 个，其余落成一行「更多 N 个项目」。
+         *
+         * 这一段的三个取舍，都是为了**不加折叠层**：
+         *   1. 分隔用「按天小标题」那一档几何（21px / 11px 灰字 / 不可点）——任务区每天一个
+         *      小标题就是这么画的，同一个侧栏里已有先例；**.tsb-chev 一个都不加**，
+         *      侧栏的折叠仍是三个（最近 / 任务 / 工作区），不会变成数折叠；
+         *   2. 摊开归下面那行「更多 N 个项目」（与会话的「展开其余 N 个会话」同款、同缩进、无三角）；
+         *   3. 项目不多（≤ `PROJECT_LIMIT` 个）时整段不画：两行小标题 + 一行更多是纯成本。
+         * @returns {object|object[]} React 元素（可能是数组，`.tsb-scroll` 里会摊平）。
+         */
+        const renderProjectList = () => {
+          if (projectBuckets.hidden === 0) {
+            return h(
+              'div',
+              { className: 'tsb-rows', key: 'ws-rows' },
+              projectBuckets.rows.map((workspace) => renderWorkspace(workspace)),
+            )
+          }
+          const nodes = [
+            h(
+              'div',
+              { className: 'tsb-day', key: 'ws-day-recent', style: { '--tsb-indent': '10px' } },
+              h('span', { className: 'tsb-day-label' }, t('projectRecent')),
+              h('span', { className: 'tsb-day-count' }, String(projectBuckets.rows.length)),
+            ),
+            h(
+              'div',
+              { className: 'tsb-rows', key: 'ws-rows-recent' },
+              projectBuckets.rows.map((workspace) => renderWorkspace(workspace)),
+            ),
+            h(
+              'div',
+              { className: 'tsb-day', key: 'ws-day-older', style: { '--tsb-indent': '10px' } },
+              h('span', { className: 'tsb-day-label' }, t('projectOlder')),
+              h('span', { className: 'tsb-day-count' }, String(olderProjects.length)),
+            ),
+          ]
+          if (olderProjectsOpen) {
+            nodes.push(
+              h(
+                'div',
+                { className: 'tsb-rows', key: 'ws-rows-older' },
+                olderProjects.map((workspace) => renderWorkspace(workspace)),
+              ),
+            )
+          }
+          nodes.push(
+            h(
+              'button',
+              {
+                className: 'tsb-more-sessions',
+                key: 'ws-more',
+                type: 'button',
+                style: { '--tsb-indent': '10px' },
+                'aria-expanded': olderProjectsOpen,
+                onClick: () => setOlderProjectsOpen((open) => !open),
+              },
+              olderProjectsOpen
+                ? t('collapseProjects')
+                : t('moreProjects').replace('{n}', String(olderProjects.length)),
+            ),
+          )
+          return nodes
+        }
+
         // 侧栏被折成窄条时，只给一个能把它撑开的入口（区域自己不能白屏）。
         if (props && props.wide === false) {
           return h(
@@ -4293,11 +4468,7 @@ window.__ModuleLoader__.load({
                   workspacesOpen
                     ? plainWorkspaces.length === 0
                       ? h('div', { className: 'tsb-notice', key: 'ws-empty' }, t('noWorkspace'))
-                      : h(
-                          'div',
-                          { className: 'tsb-rows', key: 'ws-rows' },
-                          plainWorkspaces.map((workspace) => renderWorkspace(workspace)),
-                        )
+                      : renderProjectList()
                     : null,
                   renderArchivedProjects(),
                 ],

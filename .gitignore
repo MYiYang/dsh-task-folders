@@ -11,3 +11,6 @@ Thumbs.db
 ANALYSIS-*.md
 screenshots/
 *.local.*
+
+# 调研工作区（外部证据、代码盘点、可点原型、截图）：本地留档，不发包
+research/
