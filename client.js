@@ -155,6 +155,12 @@
  *      （前者藏起来会让自动定位每 8 秒试着展开它，与轮询叠成抖动；后者藏起来等于让人干等）；
  *   5. **定位链路跟着放行**：项目要是被收进「更多」，`locateSession` 先把它放出来，
  *      `locateVisible` 也认得这一态——否则点搜索结果只会「展开但不滚」，界面还不报错。
+ *
+ * v0.16 给顶部「项目」行补一颗「全部折叠」（官人指着截图那一行：「这里增加一个全部折叠起来
+ * 的按钮」）。它不是又加一层折叠，而是把散在九处的开合**一次收干净**：最近组 / 最近铺几条 /
+ * 任务组 / 任务区「展开其余」/ 工作区组 / 每个项目行展开的会话 / 项目行「展开其余」/
+ * 已归档项目组 / 「更早」的更多项目。折叠状态不落盘（刷新回默认），也不动搜索、归档过滤与
+ * 顶部提示条——它只整理高度，不替人改视图口径。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-task-folders',
@@ -291,6 +297,39 @@ window.__ModuleLoader__.load({
         },
         h('circle', { cx: 6.9, cy: 6.9, r: 4.3 }),
         h('path', { d: 'M10.1 10.1 13.2 13.2' }),
+      )
+    }
+
+    /**
+     * 「全部折叠」（v0.16）：双上箭头 `⌃⌃`。
+     *
+     * DSH 图标集里没有 collapse-all 这一枚（primitives 只有 `chevron-up` / `chevron-down` /
+     * `chevrons-up-down` / `compact` / `flat-list` 这一档，都在表达别的事），所以自绘——
+     * 照插件既有惯例：16 viewBox、线宽 1.2、`currentColor`，与 `triangleIcon` 同一视觉重量。
+     *
+     * 为什么是双上而不是单个 `⌃`：单个容易被读成「收起这一层」或「回到顶部」；
+     * 双上箭头是 JetBrains「Collapse All」的通行形，也与组标题那颗 `>`（收起）同一个方向。
+     * @param {number} [size] - 边长，默认 14（与放大镜一致）。
+     * @returns {object} React 元素。
+     */
+    function collapseAllIcon(size = 14) {
+      return h(
+        'svg',
+        {
+          className: 'tsb-collapse-all-glyph',
+          viewBox: '0 0 16 16',
+          width: size,
+          height: size,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+        },
+        h('path', { d: 'M3.6 8.6 8 4.8l4.4 3.8' }),
+        h('path', { d: 'M3.6 12.4 8 8.6l4.4 3.8' }),
       )
     }
 
@@ -502,6 +541,8 @@ window.__ModuleLoader__.load({
       projectOlder: '更早',
       moreProjects: '更多 {n} 个项目',
       collapseProjects: '收起',
+      // —— v0.16：顶部「项目」行那颗「全部折叠」——
+      collapseAll: '全部折叠',
       // —— v0.8：设置 → 技能（列出官方 / 我的 / 项目 / 运行时，并管理用户自己的那份）——
       skillsNav: '技能',
       skillsTitle: '技能',
@@ -660,6 +701,7 @@ window.__ModuleLoader__.load({
       projectOlder: 'Earlier',
       moreProjects: 'Show {n} more projects',
       collapseProjects: 'Show less',
+      collapseAll: 'Collapse all',
       skillsNav: 'Skills',
       skillsTitle: 'Skills',
       skillsIntro:
@@ -2355,6 +2397,34 @@ window.__ModuleLoader__.load({
         const closeSearch = React.useCallback(() => {
           setQuery('')
           setSearchOpen(false)
+        }, [])
+
+        /**
+         * 「全部折叠」（v0.16）：把侧栏里散着的九处开合一次收干净。
+         *
+         * 为什么非得数清九处：少写一处，官人点完就会看到某块还敞着，按钮立刻像坏了。
+         * 九处 = ①「最近」组 ②「最近」铺几条（查看更多） ③「任务」组
+         *   ④ 任务区「展开其余 N 个会话」 ⑤「工作区」组 ⑥ 每个项目行展开的会话
+         *   ⑦ 项目行「展开其余 N 个会话」 ⑧「已归档项目」组 ⑨「更早」的「更多 N 个项目」。
+         * 其中两个 Set 一律**新建**（React 只比引用，不比较内容）。
+         *
+         * **不碰**：搜索词与搜索框（搜索只是叠在树上的一层，收起来就看见折好的树）、
+         * 归档过滤三档（人挑的视图口径不该被一个折叠动作改掉）、顶部提示条（正在问的删除确认
+         * 不能凭空消失）、已删会话的本地隐藏集（那是删除动作的余波，不属于折叠）。
+         *
+         * `recentShown` 回的是**页数**初值 `RECENT_LIMIT`，不是 `false`：那一项记的是「铺几条」，
+         * 写成假值会让「查看更多」那一行变成 0 条。
+         */
+        const collapseAll = React.useCallback(() => {
+          setRecentOpen(false)
+          setRecentShown(RECENT_LIMIT)
+          setTasksOpen(false)
+          setTasksExpanded(false)
+          setWorkspacesOpen(false)
+          setExpanded(new Set())
+          setWsExpanded(new Set())
+          setArchivedProjectsOpen(false)
+          setOlderProjectsOpen(false)
         }, [])
 
         /**
@@ -4371,6 +4441,22 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { className: 'tsb-header-actions' },
+                // v0.16：全部折叠。排在放大镜左边、⋯ 仍在最右（那颗是惯例位置，不动）。
+                // 为什么放在头部而不是 ⋯ 菜单里：折叠是一次性整理动作，一键可达才有人用；
+                // 那菜单现在是归档过滤三档的 radio 组，掺一个「动作项」会串语义。
+                // 为什么不做成「折完变全部展开」的双向：全展开的代价是十屏以外，与 v0.15
+                // 的「别拉成一条长带」正相反；VS Code / JetBrains 的同类按钮也都是单向。
+                h(
+                  'button',
+                  {
+                    className: 'tsb-icon',
+                    type: 'button',
+                    title: t('collapseAll'),
+                    'aria-label': t('collapseAll'),
+                    onClick: collapseAll,
+                  },
+                  collapseAllIcon(14),
+                ),
                 h(
                   'button',
                   {

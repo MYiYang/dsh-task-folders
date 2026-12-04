@@ -468,6 +468,7 @@ test('注入 zh / en 词典与令牌化样式表（含状态点与按天分隔�
     assert.equal(typeof entry.dict.skillsUpload, 'string')
     assert.equal(typeof entry.dict.recent, 'string')
     assert.equal(typeof entry.dict.recentMore, 'string')
+    assert.equal(typeof entry.dict.collapseAll, 'string', 'v0.16：顶部那颗按钮的文案两语都要有')
   }
   const css = client.styles[0].textContent
   assert.match(css, /\.tsb-root/)
@@ -593,6 +594,74 @@ test('折叠指示用 DSH 图标集的细 chevron（不再是 9px 的文字 ▸�
   assert.match(css, /\.tsb-row:hover \.tsb-chev,[^{]*\{ display: inline-flex; \}/, '鼠标进来才換成三角')
   assert.match(css, /\.tsb-row:hover \.tsb-folder,[^{]*\{ display: none; \}/, '这时候把文件夹收起来')
   assert.doesNotMatch(css, /font-size: 9px/, '文字三角的字号规则一并去掉')
+})
+
+test('顶部「项目」行有一颗「全部折叠」：一次把九处开合收干净，不碰搜索与视图口径', () => {
+  const calls = []
+  const tree = render(
+    fixtureState(),
+    { wide: true },
+    {
+      // 先把几处摆成「开着」：折叠若真清了，它们该被写回收起态。
+      6: new Set(['ws:w-plain']),
+      15: true,
+      16: new Set(['ws:w-plain']),
+      20: true,
+      21: 25,
+      22: true,
+    },
+    calls,
+  )
+
+  const actions = collectByType(tree, 'div').find((node) => node.props.className === 'tsb-header-actions')
+  assert.ok(actions, '标题右侧那一串动作')
+  const buttons = actions.children.filter((node) => node !== null && typeof node === 'object' && node.type === 'button')
+  assert.deepEqual(
+    buttons.map((node) => node.props.title),
+    ['全部折叠', '搜索会话', '视图选项'],
+    '新按钮排在放大镜左边，⋯ 仍在最右',
+  )
+
+  const button = buttons[0]
+  assert.equal(button.props['aria-label'], '全部折叠', '读屏念得出来')
+  assert.equal(button.props.type, 'button', '不是 submit')
+  const glyph = button.children[0]
+  assert.equal(glyph.type, 'svg', 'DSH 图标集里没有 collapse-all，自绘双上箭头')
+  assert.equal(glyph.props.className, 'tsb-collapse-all-glyph')
+  assert.equal(glyph.props.width, 14, '与放大镜同尺寸')
+  assert.equal(glyph.props['aria-hidden'], 'true', '图标不进无障碍树')
+
+  assert.equal(calls.length, 0, '渲染本身不该写状态')
+  button.props.onClick()
+
+  const bySlot = new Map(calls)
+  // 九处：4 tasksOpen / 5 workspacesOpen / 11 archivedProjectsOpen / 15 tasksExpanded /
+  //       20 recentOpen / 21 recentShown / 22 olderProjectsOpen / 6 expanded / 16 wsExpanded
+  assert.equal(bySlot.get(4), false, '任务组收起')
+  assert.equal(bySlot.get(5), false, '工作区组收起')
+  assert.equal(bySlot.get(11), false, '已归档项目组收起')
+  assert.equal(bySlot.get(15), false, '任务区「展开其余 N 个会话」收起')
+  assert.equal(bySlot.get(20), false, '「最近」收起')
+  assert.equal(bySlot.get(22), false, '「更多 N 个项目」收起')
+  assert.equal(bySlot.get(21), 5, '「查看更多」回页数初值（RECENT_LIMIT = 5），不是布尔假')
+  for (const slot of [6, 16]) {
+    const next = bySlot.get(slot)
+    assert.ok(next instanceof Set, `第 ${slot} 号是 Set`)
+    assert.equal(next.size, 0, '项目行 / 项目内「展开其余」全部折回')
+  }
+
+  for (const slot of [7, 8, 9, 13, 14]) {
+    assert.equal(bySlot.has(slot), false, `不碰第 ${slot} 号（搜索词 / 搜索框 / 归档过滤 / 提示条 / 隐藏集）`)
+  }
+})
+
+test('「全部折叠」只在有树的地方出现：窄条里不画', () => {
+  const rail = render(fixtureState(), { wide: false, expandSidebar: () => {} })
+  assert.equal(
+    collectByType(rail, 'button').some((node) => node.props.title === '全部折叠'),
+    false,
+    '窄条里没有树可折，这颗按钮没必要占位',
+  )
 })
 
 test('拿不到 DSH 图标集时退回自带的 SVG，侧栏照常渲染', async () => {
