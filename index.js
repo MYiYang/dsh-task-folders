@@ -1328,25 +1328,14 @@ export function apply(ctx, config = {}) {
     'dsh-task-folders: task workspace',
   )
 
-  /** 路由可信校验（与 dsh-usage-panel 同一套）。 */
-  const admits = (req) => {
-    try {
-      return ctx.connection.requestRejection(req) === undefined
-    } catch {
-      return false
-    }
-  }
-
   ctx.effect(
     () =>
       ctx.webServer.register({
         kind: 'prefix',
         path: API_PREFIX,
+        // DSH 0.3 移除了 connection.requestRejection；路由准入交给 WebServer。
+        auth: 'required',
         handler: async (req, res) => {
-          if (!admits(req)) {
-            writeFailure(res, 403, 'forbidden', 'forbidden')
-            return
-          }
           const pathname = new URL(req.url ?? '/', 'http://dsh.internal').pathname
           if (!pathname.startsWith(`${API_PREFIX}/`)) {
             writeFailure(res, 404, 'not-found', 'unknown endpoint')

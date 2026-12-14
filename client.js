@@ -5952,7 +5952,8 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      // DSH 0.3 把会话状态拆成独立子服务；未注入时读取 ctx.uiSession.sessionStatus 会抛错。
+      inject: ['slots', 'locale', 'uiSession.sessionStatus'],
       apply(ctx) {
         try {
           applyRegion(ctx)

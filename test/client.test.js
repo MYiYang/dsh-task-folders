@@ -456,6 +456,10 @@ test('注册三个槽：sidebar.workspaces（priority -1 遮盖）、settings.se
   assert.equal(typeof resend.Component, 'function')
 })
 
+test('Client 显式注入侧栏读取的服务，避免 DSH 0.3 服务代理在未 inject 时抛错', () => {
+  assert.deepEqual(client.module.inject, ['slots', 'locale', 'uiSession.sessionStatus'])
+})
+
 test('注入 zh / en 词典与令牌化样式表（含状态点与按天分隔）', () => {
   assert.deepEqual(client.dictionaries.map((entry) => entry.id).sort(), ['en', 'zh'])
   for (const entry of client.dictionaries) {

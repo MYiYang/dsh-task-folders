@@ -86,7 +86,7 @@ function fakeRegistry() {
 
 /**
  * 造一个假的 Host 上下文并把 apply() 挂上去。
- * @param {{tasksRoot?: string, sessions?: Map<string, object>, denied?: boolean, records?: object[],
+ * @param {{tasksRoot?: string, sessions?: Map<string, object>, records?: object[],
  *   messages?: Set<string>, activity?: (sessionId: string) => object[], config?: object,
  *   seed?: (workspaces: object, tasksRoot: string) => void|Promise<void>}} [options] - 初始状态。
  * @returns {object} harness。
@@ -147,7 +147,6 @@ function mount(options = {}) {
       const disposer = fn()
       return typeof disposer === 'function' ? disposer : () => {}
     },
-    connection: { requestRejection: () => (options.denied === true ? { code: 'no-peer' } : undefined) },
     // 新版 DSH 的「这会话在干嘛」瀑布：没配 activity 就当没人报活动（删除放行）。
     waterfall(event, payload, fallback) {
       if (event === 'workspace/session-activity' && typeof options.activity === 'function') {
@@ -247,11 +246,9 @@ test('state 一开始是空的，并告诉面板任务默认工作区与新会�
   })
 })
 
-test('只有可信页面能调路由；GET 与非 POST 被拒', async () => {
-  const denied = mount({ denied: true })
-  assert.equal((await post(denied, 'state')).status, 403)
-
+test('路由要求 WebServer 原生认证；GET 与非 POST 被拒', async () => {
   const harness = mount()
+  assert.equal(harness.routes[0].auth, 'required', 'DSH 0.3 由 WebServer 负责准入，不再调用 requestRejection')
   assert.equal((await post(harness, 'state', undefined, { httpMethod: 'GET' })).status, 405)
   assert.equal((await post(harness, 'nope')).status, 404)
   assert.equal((await post(harness, 'createTask')).status, 404, 'v0.2 的建任务路由已经没有了')
@@ -505,7 +502,6 @@ test('任务区：注册表晚就绪时也会补登记（面板轮询/启动重�
       const disposer = fn()
       return typeof disposer === 'function' ? disposer : () => {}
     },
-    connection: { requestRejection: () => undefined },
     webServer: {
       register(route) {
         routes.push(route)
